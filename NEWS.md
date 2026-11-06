@@ -14,6 +14,8 @@
 - Garbage collection can be completely disabled by setting `items_lifetime=0`.
 - Tamil (`ta`) translation was added.
 - Configuration file path can be overridden with `SELFOSS_CONFIG_PATH` environment variable. Alternately, you can specify `SELFOSS_CONFIG_DIR` where selfoss will look for `config.ini`. ([#1603](https://github.com/fossar/selfoss/pull/1603))
+- Keyboard shortcuts can be displayed by pressing <kbd>?</kbd>. ([#1612](https://github.com/fossar/selfoss/pull/1612))
+- Errors encounteded during startup are now logged to system logger as configured by PHP’s [`error_log`](https://www.php.net/manual/en/function.error-log.php) configuration directive. ([#1640](https://github.com/fossar/selfoss/pull/1640))
 
 ### Bug fixes
 - Configuration parser was changed to *raw* method, which relaxes the requirement to quote option values containing special characters in `config.ini`. ([#1371](https://github.com/fossar/selfoss/issues/1371))
@@ -30,6 +32,7 @@
 - Fix DB migration with SQLite that has double-quote string literals disabled (like on FreeBSD). ([#1489](https://github.com/fossar/selfoss/pull/1489))
 - Look for favicon on correct address when feed URI has a port number. ([#1603](https://github.com/fossar/selfoss/pull/1603))
 - **Security:** Reject unsupported configuration types. ([#1638](https://github.com/fossar/selfoss/pull/1638))
+- Support HTTP 2 only sites. ([#1661](https://github.com/fossar/selfoss/pull/1661))
 
 ### Customization changes
 - Custom spouts must explicitly pass `null` to `Item::__construct()` when they do not need the `extraData` argument. ([#1415](https://github.com/fossar/selfoss/pull/1415))
