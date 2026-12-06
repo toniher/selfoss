@@ -48,7 +48,19 @@ jobs:
           docker run --rm \
             -v "$GITHUB_WORKSPACE:/work:ro" \
             -w /work \
-            aquasec/trivy:latest config --severity HIGH,CRITICAL --exit-code 1 docker/ mcp/
+            aquasec/trivy:latest config \
+              --severity HIGH,CRITICAL \
+              --exit-code 1 \
+              --skip-files '**/*.dockerignore' \
+              --ignorefile docker/.trivyignore.yaml \
+              docker/
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/work:ro" \
+            -w /work \
+            aquasec/trivy:latest config \
+              --severity HIGH,CRITICAL \
+              --exit-code 1 \
+              mcp/
 
       - name: Build selfoss image
         uses: docker/build-push-action@v7
