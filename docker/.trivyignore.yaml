@@ -1,0 +1,7 @@
+misconfigurations:
+  # supervisord/nginx/php-fpm start as root (dropping workers to www-data) and
+  # entrypoint.sh chowns the data volume; runtime capabilities are restricted
+  # in docker/compose.yaml (cap_drop: ALL + minimal cap_add).
+  - id: DS-0002
+    paths:
+      - Dockerfile
