@@ -5,6 +5,7 @@ instead of duplicating it: this file is not shipped as part of selfoss-mcp, so
 depending on a path outside mcp/ does not affect the package itself.
 """
 
+import asyncio
 import os
 import sys
 import unittest
@@ -28,46 +29,50 @@ class ToolWorkflowTest(SelfossIntegration):
         )
         os.environ["SELFOSS_USERNAME"] = self.selfoss_username
         os.environ["SELFOSS_PASSWORD"] = self.selfoss_password
+        os.environ["SELFOSS_MCP_ALLOW_PRIVATE_URLS"] = "1"
         # Force a fresh SelfossClient bound to the instance started above.
         selfoss_mcp_server._client = None
 
     def test_tool_workflow(self) -> None:
+        asyncio.run(self._run_workflow())
+
+    async def _run_workflow(self) -> None:
         s = selfoss_mcp_server
 
         fibonacci_feed_uri = (
             f"http://{self.data_host_name}:{self.data_port}/fibonacci.xml"
         )
-        source = s.add_source(url=fibonacci_feed_uri)
+        source = await s.add_source(url=fibonacci_feed_uri)
         self.assertTrue(source["success"])
         self.assertEqual(source["title"], "20 numbers")
         source_id = source["id"]
 
-        s.refresh_source(source_id)
+        await s.refresh_source(source_id)
 
-        items = s.list_items(type="newest", limit=100)
+        items = await s.list_items(type="newest", limit=100)
         self.assertEqual(len(items), FIBONACCI_FEED_LENGTH)
         self.assertTrue(items[0]["unread"])
         self.assertFalse(items[0]["starred"])
 
-        s.mark_read([items[0]["id"]])
-        s.star(items[0]["id"])
-        items = s.list_items(type="newest", limit=100)
+        await s.mark_read([items[0]["id"]])
+        await s.star(items[0]["id"])
+        items = await s.list_items(type="newest", limit=100)
         self.assertFalse(items[0]["unread"])
         self.assertTrue(items[0]["starred"])
 
-        starred = s.list_items(type="starred")
+        starred = await s.list_items(type="starred")
         self.assertEqual([i["id"] for i in starred], [items[0]["id"]])
 
-        s.update_source(source_id, tags=["fibonacci"])
-        tagged = s.list_items(tag="fibonacci", limit=100)
+        await s.update_source(source_id, tags=["fibonacci"])
+        tagged = await s.list_items(tag="fibonacci", limit=100)
         self.assertEqual(len(tagged), FIBONACCI_FEED_LENGTH)
 
-        s.set_tag_color("fibonacci", "#ff8800")
-        tags = s.list_tags()
+        await s.set_tag_color("fibonacci", "#ff8800")
+        tags = await s.list_tags()
         self.assertIn("fibonacci", [t["tag"] for t in tags])
 
-        s.delete_source(source_id)
-        self.assertEqual(s.list_sources(), [])
+        await s.delete_source(source_id)
+        self.assertEqual(await s.list_sources(), [])
 
 
 if __name__ == "__main__":

@@ -1,26 +1,92 @@
-# Usage: create docker/.env and docker/config.ini (see docker/README.md), then
+# Usage: copy docker/.env.example to docker/.env and create docker/config.ini
+# (see docker/README.md), then:
 #   docker compose -f docker/compose.yaml up -d --build
 services:
   selfoss:
     build: { context: .., dockerfile: docker/Dockerfile }
     image: ${SELFOSS_IMAGE:-selfoss:local}
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETUID
+      - SETGID
+      - NET_BIND_SERVICE
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777
+      - /run:mode=0755
+      - /var/cache/nginx:mode=0755
+      - /var/log/nginx:mode=0755
+      - /var/log/supervisor:mode=0755
+      - /var/lib/php/sessions:mode=1733
+    mem_limit: 512m
+    pids_limit: 128
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     volumes:
       - ${SELFOSS_CONFIG:-./config.ini}:/var/www/htdocs/config.ini:ro
       - ${SELFOSS_DATA:-./data}:/var/www/htdocs/data
     ports:
       - 127.0.0.1:10025:80
+    networks:
+      - selfoss_net
+    healthcheck:
+      test: ["CMD", "php", "-r", "exit(@fsockopen('127.0.0.1', 80) ? 0 : 1);"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
 
   mcp:
     build: ../mcp
     image: ${SELFOSS_MCP_IMAGE:-selfoss-mcp:local}
     restart: unless-stopped
-    depends_on: [selfoss]
+    depends_on:
+      selfoss:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777
+    mem_limit: 256m
+    pids_limit: 64
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     environment:
       SELFOSS_URL: http://selfoss
       SELFOSS_USERNAME: ${SELFOSS_USERNAME:?set in docker/.env}
-      SELFOSS_PASSWORD: ${SELFOSS_PASSWORD:?set in docker/.env}
-      SELFOSS_MCP_TOKEN: ${SELFOSS_MCP_TOKEN:?set in docker/.env}
+      SELFOSS_PASSWORD: ${SELFOSS_PASSWORD:-}
+      SELFOSS_PASSWORD_FILE: ${SELFOSS_PASSWORD_FILE:-}
+      SELFOSS_MCP_TOKEN: ${SELFOSS_MCP_TOKEN:-}
+      SELFOSS_MCP_TOKEN_FILE: ${SELFOSS_MCP_TOKEN_FILE:-}
       SELFOSS_MCP_ALLOWED_HOSTS: ${SELFOSS_MCP_ALLOWED_HOSTS:?set in docker/.env}
+      SELFOSS_MCP_ALLOW_PRIVATE_URLS: ${SELFOSS_MCP_ALLOW_PRIVATE_URLS:-}
     ports:
       - 127.0.0.1:8765:8765
+    networks:
+      - selfoss_net
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; s=socket.create_connection(('127.0.0.1', 8765), 2); s.close()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+networks:
+  selfoss_net:
+    driver: bridge

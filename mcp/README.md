@@ -11,15 +11,18 @@ to the PHP or client code.
 Environment variables:
 
 - `SELFOSS_URL` (required): base URL of the selfoss instance, e.g. `http://127.0.0.1:8000`.
-- `SELFOSS_USERNAME` / `SELFOSS_PASSWORD` (optional): omit if selfoss runs with no login,
+- `SELFOSS_USERNAME` / `SELFOSS_PASSWORD` (optional; or `SELFOSS_PASSWORD_FILE` pointing to a secret file): omit if selfoss runs with no login,
   or if you rely on its trusted-localhost bypass (not recommended over a network).
-- `SELFOSS_MCP_TOKEN` (required only for `--transport http`): Bearer token clients must send.
+- `SELFOSS_MCP_TOKEN` (required only for `--transport http`; or `SELFOSS_MCP_TOKEN_FILE`): Bearer token clients must send (minimum 16 characters).
 - `SELFOSS_MCP_ALLOWED_HOSTS` (`--transport http` behind a proxy): comma-separated
   public host names the proxy forwards as `Host`, e.g. `rss.example.org`.
   Add `:*` to accept any port, e.g. `rss.example.org:*`. Localhost is always
   allowed. The server rejects any other `Host` with 421, and any `Origin`
   other than `https://<allowed host>` or localhost with 403. This protects
   against DNS rebinding.
+- `SELFOSS_MCP_ALLOW_PRIVATE_URLS` (optional, default `0`): set to `1` to allow
+  `add_source` / `update_source` to target loopback or private-network feed URLs
+  (blocked by default to prevent SSRF).
 
 ## Running
 

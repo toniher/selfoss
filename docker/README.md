@@ -5,7 +5,7 @@
 | Service | Image | Host port | Contents |
 |---------|-------|-----------|----------|
 | `selfoss` | `docker/Dockerfile` | `127.0.0.1:10025` | nginx, php-fpm and selfoss under supervisord |
-| `mcp` | `mcp/Dockerfile` | `127.0.0.1:8765` | the MCP server in HTTP mode, running as `nobody` |
+| `mcp` | `mcp/Dockerfile` | `127.0.0.1:8765` | the MCP server in HTTP mode, running as `mcp` (UID `10001`) |
 
 Both ports bind to loopback. Put the host's own nginx in front of them with
 `nginx-proxy.conf`.
@@ -46,8 +46,8 @@ Both ports bind to loopback. Put the host's own nginx in front of them with
    database is SQLite in `data/sqlite/`. See
    `docs/content/docs/administration/options.md` for the other options.
 
-2. Create `docker/.env` with the same login in plain text and a token for
-   MCP clients:
+2. Copy `docker/.env.example` to `docker/.env` and fill in the login in plain
+   text and a token for MCP clients (at least 16 characters):
 
    ```sh
    SELFOSS_USERNAME=you
@@ -56,8 +56,9 @@ Both ports bind to loopback. Put the host's own nginx in front of them with
    SELFOSS_MCP_ALLOWED_HOSTS=rss.example.org   # public host(s) of the proxy, comma-separated
    ```
 
-   Compose refuses to start if one of the four is missing. The root
-   `.gitignore` ignores `.env` and `*.ini`, so git skips both files.
+   Alternatively, pass mounted secret files via `SELFOSS_PASSWORD_FILE` and
+   `SELFOSS_MCP_TOKEN_FILE` instead of plain env vars. The root `.gitignore`
+   ignores `.env` and `*.ini`, so git skips both files.
 
 3. Start it:
 
@@ -100,10 +101,12 @@ belongs in the `http {}` context, so add this line to a file in
 
 ```nginx
 limit_req_zone $bot_limit_key zone=bad_bots_rss:10m rate=10r/m;
+limit_req_zone $binary_remote_addr zone=mcp_auth:10m rate=30r/m;
 ```
 
-`/` throttles known crawler user agents. `/mcp` skips that limit because the
-list matches `Claude`, and the MCP server checks the Bearer token itself.
+`/` throttles known crawler user agents. `/mcp` uses the IP-based `mcp_auth`
+zone instead (so Claude User-Agents are not blocked while token brute-forcing
+is throttled), and the MCP server checks the Bearer token itself.
 Point MCP clients at `https://rss.example.org/mcp` with the header
 `Authorization: Bearer <SELFOSS_MCP_TOKEN>`.
 

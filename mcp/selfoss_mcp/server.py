@@ -9,24 +9,27 @@ would be overkill for a single static token.
 from __future__ import annotations
 
 import argparse
+import functools
 import hmac
 import os
 import sys
-from typing import Any
+from typing import Any, Literal
 
+import anyio
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from .client import SelfossClient, html_to_text
+from .client import SelfossClient, html_to_text, read_env_or_file
+
+MIN_TOKEN_LENGTH = 16
+MAX_LIST_ITEMS = 200
+MAX_MARK_READ_IDS = 500
 
 # Tool errors (SelfossError, httpx errors) need no wrapping: FastMCP turns any
 # exception raised by a tool into an MCP tool error carrying its message.
-# ponytail: tools are sync, so FastMCP runs them on the event loop and a slow
-# selfoss call blocks every session; make them async or use anyio.to_thread
-# if more than one client ever shares this server.
 mcp = FastMCP("selfoss")
 _client: SelfossClient | None = None
 
@@ -55,14 +58,14 @@ def _compact_item(item: dict[str, Any], include_content: bool) -> dict[str, Any]
 
 
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
-def get_stats() -> dict[str, Any]:
+async def get_stats() -> dict[str, Any]:
     """Total, unread and starred item counts."""
-    return get_client().get_stats()
+    return await anyio.to_thread.run_sync(get_client().get_stats)
 
 
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
-def list_items(
-    type: str = "newest",
+async def list_items(
+    type: Literal["newest", "unread", "starred"] = "newest",
     tag: str | None = None,
     source_id: int | None = None,
     search: str | None = None,
@@ -77,7 +80,14 @@ def list_items(
     by default; pass include_content=True for the plain-text body, at the
     cost of more tokens.
     """
-    items = get_client().list_items(
+    if type not in {"newest", "unread", "starred"}:
+        raise ValueError("type must be 'newest', 'unread', or 'starred'.")
+    if offset < 0:
+        raise ValueError("offset must be >= 0.")
+    if not 1 <= limit <= MAX_LIST_ITEMS:
+        raise ValueError(f"limit must be between 1 and {MAX_LIST_ITEMS}.")
+    call = functools.partial(
+        get_client().list_items,
         type=None if type == "newest" else type,
         tag=tag,
         source=source_id,
@@ -86,59 +96,62 @@ def list_items(
         items=limit,
         updatedsince=updated_since,
     )
+    items = await anyio.to_thread.run_sync(call)
     return [_compact_item(item, include_content) for item in items]
 
 
 @mcp.tool(annotations=ToolAnnotations(destructiveHint=False, idempotentHint=True))
-def mark_read(ids: list[int]) -> None:
+async def mark_read(ids: list[int]) -> None:
     """Mark one or more items as read."""
-    get_client().mark(ids)
+    if not 1 <= len(ids) <= MAX_MARK_READ_IDS:
+        raise ValueError(f"ids must contain between 1 and {MAX_MARK_READ_IDS} entries.")
+    await anyio.to_thread.run_sync(get_client().mark, ids)
 
 
 @mcp.tool(annotations=ToolAnnotations(destructiveHint=False, idempotentHint=True))
-def mark_unread(id: int) -> None:
+async def mark_unread(id: int) -> None:
     """Mark a single item as unread."""
-    get_client().unmark(id)
+    await anyio.to_thread.run_sync(get_client().unmark, id)
 
 
 @mcp.tool(annotations=ToolAnnotations(destructiveHint=False, idempotentHint=True))
-def star(id: int) -> None:
+async def star(id: int) -> None:
     """Star an item."""
-    get_client().starr(id)
+    await anyio.to_thread.run_sync(get_client().starr, id)
 
 
 @mcp.tool(annotations=ToolAnnotations(destructiveHint=False, idempotentHint=True))
-def unstar(id: int) -> None:
+async def unstar(id: int) -> None:
     """Unstar an item."""
-    get_client().unstarr(id)
+    await anyio.to_thread.run_sync(get_client().unstarr, id)
 
 
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
-def list_tags() -> list[dict[str, Any]]:
+async def list_tags() -> list[dict[str, Any]]:
     """List tags with their colors and unread counts."""
-    return get_client().list_tags()
+    return await anyio.to_thread.run_sync(get_client().list_tags)
 
 
 @mcp.tool(annotations=ToolAnnotations(destructiveHint=False, idempotentHint=True))
-def set_tag_color(tag: str, color: str) -> None:
+async def set_tag_color(tag: str, color: str) -> None:
     """Set a tag's display color (any CSS color, e.g. "#ff8800")."""
-    get_client().set_tag_color(tag, color)
+    await anyio.to_thread.run_sync(get_client().set_tag_color, tag, color)
 
 
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
-def list_sources() -> list[dict[str, Any]]:
+async def list_sources() -> list[dict[str, Any]]:
     """List configured sources (feeds), with their tags, filter and spout params."""
-    return get_client().list_sources()
+    return await anyio.to_thread.run_sync(get_client().list_sources)
 
 
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
-def list_spouts() -> dict[str, Any]:
+async def list_spouts() -> dict[str, Any]:
     """List available spout (source type) classes and the params each one needs."""
-    return get_client().list_spouts()
+    return await anyio.to_thread.run_sync(get_client().list_spouts)
 
 
 @mcp.tool()
-def add_source(
+async def add_source(
     url: str | None = None,
     title: str | None = None,
     spout: str = "spouts\\rss\\feed",
@@ -153,13 +166,19 @@ def add_source(
     extra = dict(params or {})
     if url is not None:
         extra["url"] = url
-    return get_client().add_source(
-        spout=spout, title=title, tags=tags, filter=filter, **extra
+    call = functools.partial(
+        get_client().add_source,
+        spout=spout,
+        title=title,
+        tags=tags,
+        filter=filter,
+        **extra,
     )
+    return await anyio.to_thread.run_sync(call)
 
 
 @mcp.tool()
-def update_source(
+async def update_source(
     id: int,
     title: str | None = None,
     tags: list[str] | None = None,
@@ -169,23 +188,29 @@ def update_source(
     """Update a source. Only given fields change; this is also how tags are
     added to or removed from a source (pass the full new tag list).
     """
-    return get_client().update_source(
-        id, title=title, tags=tags, filter=filter, params=params
+    call = functools.partial(
+        get_client().update_source,
+        id,
+        title=title,
+        tags=tags,
+        filter=filter,
+        params=params,
     )
+    return await anyio.to_thread.run_sync(call)
 
 
 @mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
-def delete_source(id: int) -> None:
+async def delete_source(id: int) -> None:
     """Delete a source."""
-    get_client().delete_source(id)
+    await anyio.to_thread.run_sync(get_client().delete_source, id)
 
 
 @mcp.tool(annotations=ToolAnnotations(destructiveHint=False, idempotentHint=True))
-def refresh_source(id: int) -> None:
+async def refresh_source(id: int) -> None:
     """Refresh a single source now. Uses an undocumented selfoss endpoint,
     so it is best-effort and may stop working after an upstream rebase.
     """
-    get_client().refresh_source(id)
+    await anyio.to_thread.run_sync(get_client().refresh_source, id)
 
 
 class _BearerAuthMiddleware:
@@ -203,10 +228,26 @@ class _BearerAuthMiddleware:
         if not hmac.compare_digest(
             request.headers.get("authorization", ""), f"Bearer {self.token}"
         ):
-            response = PlainTextResponse("Unauthorized", status_code=401)
+            response = PlainTextResponse(
+                "Unauthorized",
+                status_code=401,
+                headers={"WWW-Authenticate": "Bearer"},
+            )
             await response(scope, receive, send)
             return
         await self.app(scope, receive, send)
+
+
+def _parse_allowed_hosts(raw: str) -> list[str]:
+    hosts: list[str] = []
+    for entry in raw.split(","):
+        host = entry.strip()
+        if not host:
+            continue
+        if "://" in host or "/" in host or any(c.isspace() for c in host):
+            sys.exit(f"Invalid host entry in SELFOSS_MCP_ALLOWED_HOSTS: {host!r}")
+        hosts.append(host)
+    return hosts
 
 
 def main() -> None:
@@ -220,9 +261,12 @@ def main() -> None:
         mcp.run(transport="stdio")
         return
 
-    token = os.environ.get("SELFOSS_MCP_TOKEN")
-    if not token:
-        sys.exit("SELFOSS_MCP_TOKEN must be set to run in --transport http mode.")
+    token = read_env_or_file("SELFOSS_MCP_TOKEN")
+    if not token or len(token) < MIN_TOKEN_LENGTH:
+        sys.exit(
+            f"SELFOSS_MCP_TOKEN (or SELFOSS_MCP_TOKEN_FILE) must be set to at least "
+            f"{MIN_TOKEN_LENGTH} characters to run in --transport http mode."
+        )
 
     import uvicorn
 
@@ -232,11 +276,7 @@ def main() -> None:
     # enabled DNS-rebinding protection with a localhost-only Host allowlist,
     # whatever --host says. Extend it with the reverse proxy's public host(s),
     # otherwise proxied requests get 421 Invalid Host header.
-    extra_hosts = [
-        h.strip()
-        for h in os.environ.get("SELFOSS_MCP_ALLOWED_HOSTS", "").split(",")
-        if h.strip()
-    ]
+    extra_hosts = _parse_allowed_hosts(os.environ.get("SELFOSS_MCP_ALLOWED_HOSTS", ""))
     security = mcp.settings.transport_security
     if security is not None and extra_hosts:
         security.allowed_hosts += extra_hosts

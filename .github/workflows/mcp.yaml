@@ -30,14 +30,33 @@ jobs:
       # The ci shell's Python (from upstream's flake.nix) has no pip, so a bare
       # `pip` would be the runner's system one, installing for a different
       # interpreter. Use a venv built from the nix Python instead, leaving
-      # flake.nix untouched. requests/bcrypt are for the integration harness.
-      - name: Install selfoss and selfoss-mcp dependencies
+      # flake.nix untouched. Install runtime deps from mcp/uv.lock with hashes,
+      # audit them, then add requests/bcrypt for the integration harness.
+      - name: Install selfoss and locked selfoss-mcp dependencies
         run: |
           nix-shell -A ci --run 'npm run install-dependencies'
-          nix-shell -A ci --run 'python -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" install -e mcp requests bcrypt'
+          nix-shell -A ci --run '
+            python -m venv "$RUNNER_TEMP/venv"
+            python -m venv "$RUNNER_TEMP/tools-venv"
+            "$RUNNER_TEMP/tools-venv/bin/pip" install uv pip-audit
+            "$RUNNER_TEMP/tools-venv/bin/uv" export --frozen --no-dev --no-emit-project --directory mcp -o "$RUNNER_TEMP/mcp-reqs.txt"
+            "$RUNNER_TEMP/venv/bin/pip" install --require-hashes -r "$RUNNER_TEMP/mcp-reqs.txt"
+            "$RUNNER_TEMP/venv/bin/pip" install --no-deps -e mcp
+          '
+
+      - name: Audit selfoss-mcp dependencies
+        run: |
+          nix-shell -A ci --run '
+            SITE_PACKAGES="$("$RUNNER_TEMP/venv/bin/python" -c "import sysconfig; print(sysconfig.get_path(\"purelib\"))")"
+            "$RUNNER_TEMP/tools-venv/bin/pip-audit" --path "$SITE_PACKAGES"
+          '
 
       - name: Run selfoss-mcp tests
-        run: nix-shell -A ci --run 'SELFOSS_TEST_STORAGE_BACKEND=sqlite "$RUNNER_TEMP/venv/bin/python" -m unittest discover -s mcp/tests'
+        run: |
+          nix-shell -A ci --run '
+            "$RUNNER_TEMP/venv/bin/pip" install requests bcrypt
+            SELFOSS_TEST_STORAGE_BACKEND=sqlite "$RUNNER_TEMP/venv/bin/python" -m unittest discover -s mcp/tests
+          '
 
       - name: Check selfoss-mcp formatting
         run: nix-shell -A ci --run 'black --check mcp/'

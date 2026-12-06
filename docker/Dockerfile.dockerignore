@@ -13,4 +13,10 @@ tests
 utils
 mcp
 docker/compose.yaml
+docker/data
+.env
+.env.*
+docker/.env
+docker/.env.*
+*.ini
 *.md

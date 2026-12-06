@@ -2,15 +2,84 @@
 
 from __future__ import annotations
 
+import ipaddress
 import os
+import socket
+import threading
 from html.parser import HTMLParser
+from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
+
+RESERVED_SOURCE_PARAMS = frozenset({"spout", "title", "tags", "filter"})
 
 
 class SelfossError(RuntimeError):
     """Raised for selfoss API errors: HTTP errors, jsonError payloads, failed login."""
+
+
+def read_env_or_file(name: str) -> str | None:
+    """Read an env var, falling back to a mounted secret file in <NAME>_FILE."""
+    value = os.environ.get(name)
+    if value:
+        return value
+    file_path = os.environ.get(f"{name}_FILE")
+    if not file_path:
+        return None
+    try:
+        secret = Path(file_path).read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        raise SelfossError(f"Failed to read {name}_FILE ({file_path}): {exc}") from exc
+    return secret or None
+
+
+def validate_feed_url(url: str, allow_private: bool | None = None) -> str:
+    """Validate a feed URL against non-HTTP schemes, userinfo, and private targets."""
+    parsed = urlsplit(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise ValueError("Feed URL must use http or https with a valid hostname.")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("Feed URL must not contain embedded credentials.")
+
+    if allow_private is None:
+        allow_private = os.environ.get(
+            "SELFOSS_MCP_ALLOW_PRIVATE_URLS", ""
+        ).strip().lower() in {"1", "true", "yes"}
+    if allow_private:
+        return url
+
+    host = parsed.hostname
+    try:
+        ips = [ipaddress.ip_address(host)]
+    except ValueError:
+        try:
+            infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+        except socket.gaierror as exc:
+            raise ValueError(f"Could not resolve feed host {host!r}: {exc}") from exc
+        ips = [ipaddress.ip_address(info[4][0]) for info in infos]
+
+    if not ips or any(not ip.is_global for ip in ips):
+        raise ValueError(
+            f"Feed URL host {host!r} resolves to a non-public address. "
+            "Set SELFOSS_MCP_ALLOW_PRIVATE_URLS=1 to allow private/loopback feeds."
+        )
+    return url
+
+
+def _validate_extra_params(params: dict[str, Any] | None) -> dict[str, Any]:
+    extra = dict(params or {})
+    reserved = RESERVED_SOURCE_PARAMS.intersection(extra)
+    if reserved:
+        raise ValueError(
+            f"params must not override reserved keys: {', '.join(sorted(reserved))}."
+        )
+    if "url" in extra and extra["url"] is not None:
+        if not isinstance(extra["url"], str):
+            raise ValueError("Feed URL must be a string.")
+        validate_feed_url(extra["url"])
+    return extra
 
 
 class _TextExtractor(HTMLParser):
@@ -48,9 +117,10 @@ class SelfossClient:
             username if username is not None else os.environ.get("SELFOSS_USERNAME")
         )
         self.password = (
-            password if password is not None else os.environ.get("SELFOSS_PASSWORD")
+            password if password is not None else read_env_or_file("SELFOSS_PASSWORD")
         )
         self._http = httpx.Client(base_url=self.base_url, timeout=30.0)
+        self._lock = threading.Lock()
         self._logged_in = False
         self._version_checked = False
         # Managed by hand instead of relying on httpx's cookie jar: PHP sets
@@ -104,14 +174,15 @@ class SelfossClient:
         return resp
 
     def _request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
-        self._check_version()
-        self._login()
-        resp = self._do_request(method, path, **kwargs)
-        if resp.status_code == 403 and self.username:
-            # Session cookie may have expired; retry once after a fresh login.
-            self._logged_in = False
+        with self._lock:
+            self._check_version()
             self._login()
             resp = self._do_request(method, path, **kwargs)
+            if resp.status_code == 403 and self.username:
+                # Session cookie may have expired; retry once after a fresh login.
+                self._logged_in = False
+                self._login()
+                resp = self._do_request(method, path, **kwargs)
         if resp.status_code >= 400:
             try:
                 payload = resp.json()
@@ -186,7 +257,8 @@ class SelfossClient:
         filter: str | None = None,
         **params: object,
     ) -> dict:
-        payload: dict[str, object] = {"spout": spout, **params}
+        extra = _validate_extra_params(params)
+        payload: dict[str, object] = {"spout": spout, **extra}
         if title is not None:
             payload["title"] = title
         if tags is not None:
@@ -203,6 +275,7 @@ class SelfossClient:
         filter: str | None = None,
         params: dict | None = None,
     ) -> dict:
+        extra = _validate_extra_params(params)
         current = next((s for s in self.list_sources() if s["id"] == id), None)
         if current is None:
             raise SelfossError(f"No source with id {id}.")
@@ -213,7 +286,7 @@ class SelfossClient:
             "tags": list(tags) if tags is not None else current.get("tags", []),
             "filter": filter if filter is not None else current.get("filter"),
             **(current.get("params") or {}),
-            **(params or {}),
+            **extra,
         }
         return self._request("POST", f"/source/{int(id)}", json=payload).json()
 
