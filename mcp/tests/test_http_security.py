@@ -68,6 +68,11 @@ class HttpSecurityTest(unittest.TestCase):
                 403,
             ),
             ("no token", {"Host": "rss.example.org", "Authorization": ""}, 401),
+            (
+                "non-ASCII token",
+                {"Host": "rss.example.org", "Authorization": b"Bearer \xe9"},
+                401,
+            ),
         ]
         with TestClient(app) as client:
             for name, headers, status in cases:

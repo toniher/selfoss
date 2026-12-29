@@ -48,7 +48,7 @@ jobs:
           docker run --rm \
             -v "$GITHUB_WORKSPACE:/work:ro" \
             -w /work \
-            aquasec/trivy:latest config \
+            aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 config \
               --severity HIGH,CRITICAL \
               --exit-code 1 \
               --skip-files '**/*.dockerignore' \
@@ -57,7 +57,7 @@ jobs:
           docker run --rm \
             -v "$GITHUB_WORKSPACE:/work:ro" \
             -w /work \
-            aquasec/trivy:latest config \
+            aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 config \
               --severity HIGH,CRITICAL \
               --exit-code 1 \
               mcp/
@@ -88,10 +88,10 @@ jobs:
           for img in selfoss:ci selfoss-mcp:ci; do
             docker run --rm \
               -v /var/run/docker.sock:/var/run/docker.sock:ro \
-              aquasec/trivy:latest image --severity HIGH,CRITICAL --ignore-unfixed "$img"
+              aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 image --severity HIGH,CRITICAL --ignore-unfixed "$img"
             docker run --rm \
               -v /var/run/docker.sock:/var/run/docker.sock:ro \
-              aquasec/trivy:latest image --severity CRITICAL --ignore-unfixed --exit-code 1 "$img"
+              aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 image --severity CRITICAL --ignore-unfixed --exit-code 1 "$img"
           done
 
       - name: Log in to the registry

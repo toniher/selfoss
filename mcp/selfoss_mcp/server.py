@@ -225,8 +225,10 @@ class _BearerAuthMiddleware:
             await self.app(scope, receive, send)
             return
         request = Request(scope, receive)
+        # Compare bytes: compare_digest raises TypeError on non-ASCII strings.
         if not hmac.compare_digest(
-            request.headers.get("authorization", ""), f"Bearer {self.token}"
+            request.headers.get("authorization", "").encode(),
+            f"Bearer {self.token}".encode(),
         ):
             response = PlainTextResponse(
                 "Unauthorized",
